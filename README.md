@@ -6,19 +6,26 @@ Inspired by [Dropshelf](https://github.com/dropshelf/dropshelf) and the idea of 
 
 ## Run locally
 
-Requires Python 3.11 or newer. From the repository root (the included sample is also available inside the browser):
+Already have [uv](https://docs.astral.sh/uv/getting-started/installation/)? Start and open the local gallery with one command. Nothing is deployed:
+
+```sh
+uvx --from git+https://github.com/PhilipJohnBasile/artifact-bench artifact-bench serve --open
+```
+
+**Try it with a real AI reply:** Paste into **Paste from any AI chat** on the gallery. A reply with a single HTML code block opens an unsaved draft with an inferred title. Choose **Run draft preview** for trusted HTML. Markdown previews immediately; ambiguous multi-block replies stay intact as Markdown. You can also drop an HTML, Markdown, or text file on the gallery. Save only if you want to keep it.
+
+Without uv, use Python 3.11 or newer. From the repository root:
 
 ```sh
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -e .
-artifact-bench publish examples/launch-readiness.html --title "Launch readiness"
-artifact-bench serve
+artifact-bench serve --open
 ```
 
 On Windows PowerShell use `py -3 -m venv .venv` and activate with ` .\.venv\Scripts\Activate.ps1`, or run the installed commands directly from `.venv\Scripts`.
 
-Open **http://127.0.0.1:8765**. On the example, select **Run preview** and tick a milestone. Use **Try the sample** for a no-terminal walkthrough, or **New artifact** to drop a file or paste source, **Revise source** to publish a new version, and **Make active** on an older version to restore it. Review notes belong to a version and can be resolved or reopened. Markdown is rendered in the preview, with embedded HTML and image loading disabled. The gallery also has title search, format filters, and pagination. Content can be downloaded without opening it as an active page.
+If the browser does not open, visit **http://127.0.0.1:8765**. Choose **Try the sample** for a walkthrough or **New artifact** to import a file. Use **Revise source** to save a new version and **Make active** to restore an older one. Review notes are tied to versions. Search or filter your saved artifacts from the gallery.
 
 ```sh
 artifact-bench publish examples/launch-readiness.html --title "Launch readiness" --slug launch-readiness
@@ -39,7 +46,7 @@ See the [app and engine compatibility guide](docs/compatibility.md) for direct g
 | Serve a model API | Use `artifact-bench generate` with OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini, or native Ollama. |
 | Make HTTP requests from the same computer | Use the authenticated local REST API and its OpenAPI document. |
 | Call a remote MCP or HTTP tool with a Bearer token | Use the separate, [self-hosted publish-only gateway](docs/gateway.md) behind your own HTTPS proxy. |
-| Only show chat or downloadable files | In Artifact Bench, choose **New artifact**. Copy the built-in prompt into the app, then import its file or paste its source. Select **Remove outer code fence** if needed, then publish. |
+| Only show chat or downloadable files | Paste the reply on the gallery for an unsaved preview, or choose **New artifact** to import a file or copy the universal prompt. |
 
 The last path works without giving the AI app access to your machine, with any model or provider that can output text. Browser file import accepts UTF-8 HTML, Markdown, or plain text; it fills the draft without publishing it. If the AI app runs on the provider's servers, its HTTP tools cannot reach your private loopback address. Use the separate publish-only gateway if the client supports it, or file/paste import. Do not expose the workbench UI.
 

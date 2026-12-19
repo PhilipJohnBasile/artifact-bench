@@ -84,8 +84,11 @@ class Shelf:
             raise Invalid("Content must be nonempty and at most 1 MB as UTF-8.")
         return title
 
-    def publish(self, title, kind, content, slug=None, *, new_only=False):
+    def publish(self, title, kind, content, slug=None, *, new_only=False, unique_id=False):
         title = self.validate_artifact(title, kind, content)
+        if slug is None and unique_id:
+            stem = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:43].rstrip("-") or "artifact"
+            slug = f"{stem}-{uuid4().hex[:16]}"
         if slug is None:
             slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60].rstrip("-")
         if not isinstance(slug, str) or len(slug) > 60 or not SLUG.fullmatch(slug):

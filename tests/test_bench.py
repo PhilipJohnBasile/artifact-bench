@@ -137,6 +137,29 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/revise/draft", fields, origin)[0], 303)
         self.assertEqual(self.s.shelf.get("draft")["active"], 2)
 
+    def test_quick_capture_never_saves_or_runs_on_ingest(self):
+        origin = {"Origin": self.s.origin}
+        source = "Example reply:\n```html\n<title>Demo</title><script>console.log(42)</script>\n```"
+        status, _, body = self.call("POST", "/capture", {"content": source}, origin)
+        self.assertEqual(status, 200)
+        self.assertIn("Unsaved preview", body)
+        self.assertIn('value="Demo"', body)
+        self.assertNotIn("<script>console.log", body)
+        self.assertEqual(self.s.shelf.list(), [])
+        status, headers, body = self.call("POST", "/draft-preview",
+            {"kind": "html", "content": "<p>Unsaved</p>"}, origin)
+        self.assertEqual(status, 200)
+        self.assertEqual(body, "<p>Unsaved</p>")
+        self.assertIn("sandbox allow-scripts", headers["content-security-policy"])
+        self.assertEqual(self.s.shelf.list(), [])
+        self.assertEqual(self.call("POST", "/draft-preview", {"kind": "html", "content": "Demo"})[0], 403)
+        fields = {"quick": "1", "title": "落書き", "kind": "html", "content": "<p>Unsaved</p>"}
+        first = self.call("POST", "/publish", fields, origin)
+        second = self.call("POST", "/publish", fields, origin)
+        self.assertEqual((first[0], second[0]), (303, 303))
+        self.assertNotEqual(first[1]["location"], second[1]["location"])
+        self.assertEqual([x["active"] for x in self.s.shelf.list()], [1, 1])
+
     def test_request_boundaries(self):
         self.assertEqual(self.call("GET", "/", headers={"Host": "unexpected.example"})[0], 403)
         self.assertEqual(self.call("POST", "/publish", {"title": "No origin"})[0], 403)

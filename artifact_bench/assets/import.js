@@ -68,3 +68,70 @@ if (picker) {
     }
   });
 }
+
+const quickForm = document.querySelector("#quick-capture");
+if (quickForm) {
+  const quickSource = document.querySelector("#quick-source");
+  const fileTools = document.querySelector("#quick-file-tools");
+  const quickFile = document.querySelector("#quick-file");
+  const quickStatus = document.querySelector("#quick-status");
+  let fileGeneration = 0;
+  fileTools.hidden = false;
+  async function openFile(file) {
+    const current = ++fileGeneration;
+    if (!file) return;
+    if (file.size > 1000000) { quickStatus.textContent = "Choose a file under 1 MB."; return; }
+    if (!/\.(html?|md|markdown|txt)$/i.test(file.name)) {
+      quickStatus.textContent = "Choose an HTML, Markdown, or text file."; return;
+    }
+    const previous = quickSource.value;
+    if (previous.trim() && !window.confirm("Replace the source in the paste box?")) return;
+    try {
+      const body = new TextDecoder("utf-8", {fatal:true}).decode(await file.arrayBuffer());
+      if (current !== fileGeneration || quickSource.value !== previous) return;
+      if (!body.trim()) { quickStatus.textContent = "This file is empty."; return; }
+      quickSource.value = body;
+      quickForm.elements.filename.value = file.name;
+      quickForm.requestSubmit();
+    } catch {
+      quickStatus.textContent = "Could not read the file as UTF-8.";
+    }
+  }
+  quickFile.addEventListener("change", () => {
+    const file = quickFile.files[0];
+    quickFile.value = "";
+    openFile(file);
+  });
+  fileTools.addEventListener("dragover", event => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    fileTools.classList.add("over");
+  });
+  fileTools.addEventListener("dragleave", event => {
+    if (!fileTools.contains(event.relatedTarget)) fileTools.classList.remove("over");
+  });
+  fileTools.addEventListener("drop", event => {
+    event.preventDefault();
+    fileTools.classList.remove("over");
+    if (event.dataTransfer.files.length !== 1) {
+      quickStatus.textContent = "Drop one file at a time."; return;
+    }
+    openFile(event.dataTransfer.files[0]);
+  });
+  quickSource.addEventListener("paste", event => {
+    const incoming = event.clipboardData?.getData("text/plain");
+    if (!incoming?.trim() || quickSource.value.trim()) return;
+    event.preventDefault();
+    ++fileGeneration;
+    quickForm.elements.filename.value = "";
+    quickSource.value = incoming;
+    if (new TextEncoder().encode(incoming).length > 1000000) {
+      document.querySelector("#quick-status").textContent = "This reply exceeds 1 MB. Trim it before opening.";
+      return;
+    }
+    quickForm.requestSubmit();
+  });
+}
+document.querySelector("#run-draft")?.addEventListener("click", () => {
+  document.querySelector("#draft-frame").hidden = false;
+});

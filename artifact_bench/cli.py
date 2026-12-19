@@ -11,6 +11,7 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     serve = sub.add_parser("serve")
     serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--open", action="store_true", help="Open the local gallery in your browser")
     push = sub.add_parser("publish")
     push.add_argument("file", help="Path to a file, or - to read UTF-8 source from stdin")
     push.add_argument("--title")
@@ -39,7 +40,7 @@ def main():
         shelf = Shelf(args.db)
         if args.action == "serve":
             from .web import run
-            run(shelf, args.port)
+            run(shelf, args.port, open_browser=args.open)
         elif args.action == "publish":
             if args.file == "-":
                 if not args.title or not args.kind:

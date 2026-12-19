@@ -8,6 +8,7 @@ import re
 from urllib.parse import parse_qs, urlencode, urlsplit
 from markdown_it import MarkdownIt
 from .store import Invalid, Missing, MAX_CONTENT
+from .capture import capture
 
 BASE_CSP = "default-src 'none'; style-src 'self'; script-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 PREVIEW_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
@@ -30,7 +31,7 @@ def page(title, body):
     <a href="/new" class="button accent">New artifact</a></header><main>{body}</main>
     <footer>ARTIFACT BENCH <span>Local workspace · SQLite</span></footer></body></html>"""
 
-def gallery(result):
+def gallery(result, *, capture_source="", capture_error=""):
     items, total = result["items"], result["total"]
     query, kind, current, pages = (result[k] for k in ("query","kind","page","pages"))
     cards = "".join(f"""<a class="card" href="/a/{r['slug']}"><small>{h(KINDS[r['kind']])}</small>
@@ -40,9 +41,9 @@ def gallery(result):
         cards = '<section class="empty"><h2>No matching artifacts</h2><p>Try another title or format.</p><a class="button" href="/">Clear filters</a></section>'
     elif not cards:
         cards = """<section class="empty first-run"><h2>Start with a sample or bring your own</h2>
-        <p>The sample opens a ready-to-publish draft. Nothing is added until you choose Save artifact.</p>
+        <p>Try a working checklist before adding anything to your library.</p>
         <div class="controls"><a class="button accent" href="/new?sample=1">Try the sample</a>
-        <a class="button" href="/new">Import or paste</a></div></section>"""
+        </div></section>"""
     options = "".join(f'<option value="{k}"{" selected" if k == kind else ""}>{label}</option>' for k,label in KINDS.items())
     filters = "" if not (total or query or kind) else f"""<form class="filters" role="search" method="get" action="/">
     <label>Search artifacts<input name="q" type="search" maxlength="120" value="{h(query)}" placeholder="Search by title or ID"></label>
@@ -54,13 +55,23 @@ def gallery(result):
     pagination = "" if pages <= 1 else ('<nav class="controls pager" aria-label="Artifact pages">' +
         (link("Previous",current-1) if current > 1 else "") + f'<span>Page {current} of {pages}</span>' +
         (link("Next",current+1) if current < pages else "") + "</nav>")
+    notice = f'<p class="form-error" role="alert">{h(capture_error)}</p>' if capture_error else ""
+    quick = f"""<form id="quick-capture" action="/capture" method="post">{notice}
+        <label for="quick-source">Paste from any AI chat</label>
+        <textarea id="quick-source" name="content" rows="2" spellcheck="false" required
+        placeholder="Paste an AI reply or HTML source here.">\n{h(capture_source)}</textarea>
+        <input type="hidden" name="filename">
+        <div id="quick-file-tools" hidden><label for="quick-file">Or drop a file here / choose a file</label>
+        <input type="file" id="quick-file" accept=".html,.htm,.md,.markdown,.txt"></div>
+        <p id="quick-status" role="status">Opens an unsaved draft. HTML never runs on paste.</p>
+        <button type="submit" class="accent">Open draft</button></form>"""
     count = "1 artifact" if total == 1 else f"{total} artifacts"
     return page("Library", f"""<section class="hero"><p class="eyebrow">PRIVATE WORKSPACE</p>
         <h1>A place for what your agents make.</h1><p>Bring in AI-generated pages and documents, try them out, and keep their versions and notes together.</p>
-        </section><div class="section-title"><h2>Your artifacts</h2><span>{count}</span></div>{filters}
+        {quick}</section><div class="section-title"><h2>Your artifacts</h2><span>{count}</span></div>{filters}
         <section class="grid">{cards}</section>{pagination}""")
 
-def editor(item=None, *, draft=None, error=None, sample=False, revise_slug=None):
+def editor(item=None, *, draft=None, error=None, sample=False, revise_slug=None, quick=False):
     revise_slug = revise_slug or (item["slug"] if item else None)
     title = item["title"] if item else "Launch readiness" if sample else ""
     slug = item["slug"] if item else ""
@@ -68,20 +79,37 @@ def editor(item=None, *, draft=None, error=None, sample=False, revise_slug=None)
     source = item["version"]["content"] if item else sample_source() if sample else ""
     if draft is not None:
         title, slug, kind, source = (draft[k] for k in ("title","slug","kind","content"))
+    if kind not in KINDS:
+        kind = "markdown"
     options = "".join(f'<option value="{k}"{" selected" if k == kind else ""}>{label}</option>' for k,label in KINDS.items())
-    heading = "Publish a revision" if revise_slug else "New artifact"
+    heading = "Publish a revision" if revise_slug else "Review draft" if quick else "New artifact"
     button = "Publish version" if revise_slug else "Save artifact"
     action = "/revise/" + revise_slug if revise_slug else "/publish"
     issue = f'<div class="form-error" role="alert"><strong>Couldn’t save yet.</strong> {h(error)}</div>' if error else ""
-    notice = '<p class="hint">Sample loaded. Edit it or save it as-is, then use Run preview to try it.</p>' if sample else ""
+    notice = '<p class="hint">Sample loaded. Try the preview first; save only if you want to keep it.</p>' if sample else ""
     id_field = "" if revise_slug else f"""<details{' open' if error else ''}><summary>Choose an artifact ID (optional)</summary>
       <label>Artifact ID<input name="slug" value="{h(slug)}" maxlength="60"
       pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="project-dashboard"></label>
       <p class="hint">Leave blank to use your title.</p></details>"""
+    preview = ""
+    if quick:
+        if kind == "html":
+            view = """<p class="hint">HTML is paused. Only run code from a source you trust.</p>
+              <button id="run-draft" form="artifact-editor" formnovalidate
+                formaction="/draft-preview" formtarget="draft-preview">Run draft preview</button>
+              <iframe id="draft-frame" hidden name="draft-preview" title="Unsaved HTML preview"
+                sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>"""
+        elif kind == "markdown":
+            view = f'<article class="markdown">{MARKDOWN.render(source)}</article>'
+        else:
+            view = f'<pre class="source">{h(source)}</pre>'
+        preview = f'<section class="panel preview draft-preview"><div class="panel-head"><h2>Unsaved preview</h2><small>{h(KINDS[kind])}</small></div>{view}</section>'
     return page(heading, f"""<p class="eyebrow"><a href="/">LIBRARY</a> / PUBLISH</p><h1>{heading}</h1>
       <p>Bring a file from any AI app, or paste the source. It stays in this workspace.</p>{notice}
-      <form class="panel editor" action="{h(action)}" method="post">{issue}
-      <section class="import-tools" aria-label="Import from any AI app">
+      {preview}
+      <form id="artifact-editor" class="panel editor" action="{h(action)}" method="post">{issue}
+      {'<input type="hidden" name="quick" value="1">' if quick else ''}
+      <section class="import-tools" aria-label="Import from any AI app"{" hidden" if quick else ""}>
       <div id="import-drop" class="drop-zone"><strong>Drop a file here</strong><p>HTML, Markdown, or plain text up to 1 MB.</p>
       <label>Import a file<input id="artifact-file" type="file" accept=".html,.htm,.md,.markdown,.txt"></label></div>
       <details><summary>Prompt for any AI app</summary><p>Copy this into your AI app, then import its file or paste the source below.</p>
@@ -90,8 +118,8 @@ def editor(item=None, *, draft=None, error=None, sample=False, revise_slug=None)
       <p id="import-status" role="status" aria-live="polite"></p></section>
       <div class="form-fields"><label>Title<input name="title" value="{h(title)}" required maxlength="120"></label>
       <div><label for="artifact-kind">Format</label><select id="artifact-kind" name="kind">{options}</select></div></div>
-      {id_field}<label>Source<textarea name="content" required rows="14" spellcheck="false" placeholder="Paste your source here.">{h(source)}</textarea></label>
-      <div class="controls"><button class="accent">{button}</button><button id="unwrap-source" type="button">Remove outer code fence</button></div>
+      {id_field}<label>Source<textarea name="content" required rows="14" spellcheck="false" placeholder="Paste your source here.">\n{h(source)}</textarea></label>
+      <div class="controls"><button class="accent">{button}</button><button id="unwrap-source" type="button"{" hidden" if quick else ""}>Remove outer code fence</button></div>
       </form>""")
 
 def document(data, notes, run):
@@ -249,7 +277,8 @@ class BenchHandler(BaseHTTPRequestHandler):
             if path in {"/","/new"}:
                 fields = parse_qs(url.query, max_num_fields=12)
                 if path == "/new":
-                    return self.send(editor(sample=fields.get("sample") == ["1"]))
+                    is_sample = fields.get("sample") == ["1"]
+                    return self.send(editor(sample=is_sample, quick=is_sample))
                 raw_page = fields.get("page", ["1"])[0]
                 current = int(raw_page) if re.fullmatch(r"[0-9]{1,6}", raw_page) else 1
                 return self.send(gallery(shelf.browse(query=fields.get("q",[""])[0],
@@ -280,11 +309,25 @@ class BenchHandler(BaseHTTPRequestHandler):
             self.guard(write=True)
             if self.headers.get_content_type() != "application/x-www-form-urlencoded":
                 raise Invalid("Use the workbench form to submit changes.")
-            raw = self.read_body(max_size=MAX_CONTENT * 3 + 4096)
+            raw = self.read_body(max_size=MAX_CONTENT * 6 + 4096)
             fields = parse_qs(raw.decode("ascii"), encoding="utf-8", errors="strict", max_num_fields=8)
             def get(name):
                 return fields.get(name, [""])[0]
             shelf = self.server.shelf
+            if self.path == "/capture":
+                source = get("content")
+                try:
+                    draft = capture(source, filename=get("filename"))
+                except Invalid as exc:
+                    return self.send(gallery(shelf.browse(), capture_source=source, capture_error=str(exc)), 400)
+                return self.send(editor(draft=draft, quick=True))
+            if self.path == "/draft-preview":
+                if get("kind") != "html":
+                    raise Invalid("Run draft preview is only available for HTML.")
+                source = get("content")
+                if not source.strip() or len(source.encode("utf-8")) > MAX_CONTENT:
+                    raise Invalid("Preview needs nonempty HTML under 1 MB.")
+                return self.send(source, csp=PREVIEW_CSP)
             revision = re.fullmatch(r"/revise/([a-z0-9-]{1,60})", self.path)
             if self.path == "/publish" or revision:
                 draft = {k:get(k) for k in ("title","kind","content","slug")}
@@ -293,9 +336,10 @@ class BenchHandler(BaseHTTPRequestHandler):
                     shelf.get(slug)
                 try:
                     rec = shelf.publish(draft["title"], draft["kind"], draft["content"], slug,
-                                        new_only=revision is None)
+                                        new_only=revision is None,
+                                        unique_id=revision is None and get("quick") == "1")
                 except (Invalid, UnicodeError) as exc:
-                    return self.send(editor(draft=draft, error=str(exc), revise_slug=slug if revision else None), 400)
+                    return self.send(editor(draft=draft, error=str(exc), revise_slug=slug if revision else None, quick=get("quick") == "1" and not revision), 400)
                 return self.redirect(f"/a/{rec['slug']}/{rec['version']}")
             m = re.fullmatch(r"/(note|activate|resolve)/([a-z0-9-]{1,60})/([0-9]{1,9})(?:/([0-9]{1,9}))?", self.path)
             if not m:
@@ -316,9 +360,13 @@ class BenchHandler(BaseHTTPRequestHandler):
 def valid_token(token):
     return isinstance(token, str) and bool(re.fullmatch(r"[A-Za-z0-9._~-]{32,256}", token))
 
-def run(shelf, port):
+def run(shelf, port, *, open_browser=False):
     with BenchServer(port, shelf, api_token=os.environ.get("ARTIFACT_BENCH_TOKEN") or None) as server:
         print(f"Artifact Bench: {server.origin}", flush=True)
+        if open_browser:
+            import webbrowser
+            from threading import Thread
+            Thread(target=webbrowser.open, args=(server.origin,), daemon=True).start()
         try:
             server.serve_forever()
         except KeyboardInterrupt:
