@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "artifact-bench"
-version = "0.5.0"
+version = "0.6.0"
 description = "A local-first workbench for AI artifacts and human review"
 requires-python = ">=3.11"
 license = "MIT"
-dependencies = ["markdown-it-py>=3,<5"]
+dependencies = ["markdown-it-py>=3,<5", "python-docx>=1.2,<2"]
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.29,<2"]

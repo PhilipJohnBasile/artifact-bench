@@ -35,6 +35,10 @@ artifact-bench notes launch-readiness
 
 Publishing to the same slug creates the next version. If you omit the slug, it is derived from the title. Publishing is local; it does not deploy the artifact or share it with someone else.
 
+## Take your artifacts with you
+
+From an artifact's version page, choose **Export** for the original source, a website ZIP, or an editable Word document (Markdown and text). Website ZIPs work without Bench or a build step. See the [platform import guide](docs/export.md) for GitHub Pages, Cloudflare Pages, Netlify, Vercel, Google Docs, Word, and Notion. Downloads stay local until you upload them.
+
 ## Create artifacts from any AI app
 
 See the [app and engine compatibility guide](docs/compatibility.md) for direct generation, client configs, protocol coverage, and limitations.

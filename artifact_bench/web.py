@@ -6,17 +6,15 @@ import json
 import os
 import re
 from urllib.parse import parse_qs, urlencode, urlsplit
-from markdown_it import MarkdownIt
 from .store import Invalid, Missing, MAX_CONTENT
 from .capture import capture
+from .exports import EXT, MARKDOWN, build_export
 
 BASE_CSP = "default-src 'none'; style-src 'self'; script-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 PREVIEW_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
                "style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; "
                "worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
 KINDS = {"html": "Interactive HTML", "markdown": "Markdown", "text": "Plain text"}
-EXT = {"html": "html", "markdown": "md", "text": "txt"}
-MARKDOWN = MarkdownIt("js-default", {"html":False, "linkify":False}).disable("image")
 def sample_source():
     return files("artifact_bench").joinpath("assets", "sample.html").read_text(encoding="utf-8")
 
@@ -140,6 +138,17 @@ def document(data, notes, run):
         view = f'<article class="markdown">{MARKDOWN.render(v["content"])}</article>'
     else:
         view = f'<pre class="source">{h(v["content"])}</pre>'
+    formats = [("source", f"Original (.{EXT[v['kind']]})"),
+               ("web-zip", "Website ZIP")]
+    if v["kind"] != "html":
+        formats.extend([("html", "Standalone HTML"), ("docx", "Editable Word (.docx)")])
+    links = "".join(f'<a href="/export/{slug}/{n}?format={kind}">{h(label)}</a>'
+                    for kind,label in formats)
+    warning = ("Exported HTML runs outside the Bench sandbox. Share only trusted content."
+               if v["kind"] == "html" else "Choose HTML for the web or Word for editable documents.")
+    export_menu = f"""<details class="export-menu"><summary class="button">Export</summary>
+        <div class="panel"><p>Version {n} only. Notes and history stay here.</p>{links}
+        <small>{warning} Exporting never publishes anything.</small></div></details>"""
     restore = "" if current else f'<form action="/activate/{slug}/{n}" method="post"><button name="confirm" value="activate">Make active</button></form>'
     review = "".join(f"""<article class="note"><small>{h(x['anchor'])} · {"Resolved" if x['resolved'] else "Open"}</small>
         <p>{h(x['body'])}</p><form action="/resolve/{slug}/{n}/{x['id']}" method="post">
@@ -147,7 +156,7 @@ def document(data, notes, run):
         for x in notes) or '<p class="hint">No notes on this version yet.</p>'
     return page(data["title"], f"""<p class="eyebrow"><a href="/">LIBRARY</a> / {h(slug)} / V{n}</p>
       <h1>{h(data['title'])}</h1><div class="controls"><a class="button" href="/edit/{slug}/{n}">Revise source</a>
-      <a class="button" href="/download/{slug}/{n}">Download</a>{restore}</div>
+      {export_menu}{restore}</div>
       <div class="workspace"><section class="panel preview"><div class="panel-head"><h2>Preview</h2>
       <small>{h(KINDS[v['kind']])}</small></div>{view}</section>
       <aside><section class="panel history"><h2>Versions</h2><nav aria-label="Versions">{versions}</nav></section>
@@ -169,7 +178,7 @@ class BenchServer(ThreadingHTTPServer):
 
 class BenchHandler(BaseHTTPRequestHandler):
     def send(self, text, status=200, kind="text/html; charset=utf-8", csp=BASE_CSP, filename=None):
-        data = text.encode("utf-8")
+        data = text if isinstance(text, bytes) else text.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Security-Policy", csp)
@@ -284,7 +293,7 @@ class BenchHandler(BaseHTTPRequestHandler):
                 current = int(raw_page) if re.fullmatch(r"[0-9]{1,6}", raw_page) else 1
                 return self.send(gallery(shelf.browse(query=fields.get("q",[""])[0],
                                                       kind=fields.get("kind",[""])[0], page=current)))
-            m = re.fullmatch(r"/(a|edit|preview|download)/([a-z0-9-]{1,60})(?:/([0-9]{1,9}))?", path)
+            m = re.fullmatch(r"/(a|edit|preview|download|export)/([a-z0-9-]{1,60})(?:/([0-9]{1,9}))?", path)
             if not m:
                 raise Missing("Page not found.")
             action, slug, number = m.groups()
@@ -296,9 +305,13 @@ class BenchHandler(BaseHTTPRequestHandler):
                 if v["kind"] != "html":
                     raise Missing("Interactive preview is only available for HTML.")
                 return self.send(v["content"], csp=PREVIEW_CSP)
-            if action == "download":
-                return self.send(v["content"], kind="application/octet-stream",
-                                 filename=f"{slug}-v{v['number']}.{EXT[v['kind']]}")
+            if action in ("download", "export"):
+                fields = parse_qs(url.query, max_num_fields=4, keep_blank_values=True)
+                format = fields.get("format", ["source"])
+                if len(format) != 1:
+                    raise Invalid("Choose one export format.")
+                name, kind, payload = build_export(data, "source" if action == "download" else format[0])
+                return self.send(payload, kind=kind, filename=name)
             return self.send(document(data, shelf.notes(slug, v["number"]), url.query == "run=1"))
         except (Missing, Invalid, ValueError, PermissionError) as exc:
             self.error(exc)

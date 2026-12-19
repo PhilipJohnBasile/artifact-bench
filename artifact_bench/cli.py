@@ -3,6 +3,7 @@ import json
 import sys
 from pathlib import Path
 from .store import Shelf, Invalid, Missing, MAX_CONTENT
+from .exports import EXPORT_FORMATS, build_export
 from .engines import ENGINES, generate, safe_source
 
 def main():
@@ -31,6 +32,11 @@ def main():
     gen.add_argument("--max-tokens", type=int, default=4096)
     gen.add_argument("--chat-token-field", choices=["max_tokens", "max_completion_tokens"], default="max_tokens")
     gen.add_argument("--timeout", type=int, default=120)
+    export = sub.add_parser("export", help="Export one saved version without publishing it")
+    export.add_argument("slug")
+    export.add_argument("--version", type=int)
+    export.add_argument("--format", choices=EXPORT_FORMATS, default="source")
+    export.add_argument("--output", type=Path, required=True, help="New output file (never overwrites)")
     sub.add_parser("list")
     notes = sub.add_parser("notes")
     notes.add_argument("slug")
@@ -64,6 +70,11 @@ def main():
             body = generate(args.engine, args.base_url, args.model, args.kind, prompt,
                             args.max_tokens, args.timeout, args.key_env, args.chat_token_field)
             print(json.dumps(shelf.publish(args.title, args.kind, body, args.slug), ensure_ascii=False))
+        elif args.action == "export":
+            _, _, payload = build_export(shelf.get(args.slug, args.version), args.format)
+            with args.output.open("xb") as output:
+                output.write(payload)
+            print(args.output)
         elif args.action == "list":
             print(json.dumps(shelf.list(), indent=2, ensure_ascii=False))
         else:

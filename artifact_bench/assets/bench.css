@@ -6,3 +6,9 @@
 #quick-file-tools{margin:.65rem 0;padding:.45rem .8rem;border:1px dashed #7b9b91;border-radius:.65rem;background:#141c24}#quick-file-tools.over{border-color:var(--accent);background:var(--glow)}#quick-file-tools label{margin:0;font-weight:500}#quick-file-tools input{max-width:25rem}
 
 [hidden]{display:none!important}
+.export-menu{position:relative}.export-menu summary{list-style:none}
+.export-menu summary::-webkit-details-marker{display:none}.export-menu summary::after{content:" ▾"}
+.export-menu[open]{order:5;flex:1 1 100%}.export-menu[open]>.panel{margin-top:.55rem;max-width:32rem}
+.export-menu .panel p{margin:0 0 .6rem;color:var(--quiet);font-size:.9rem}
+.export-menu .panel a{display:block;padding:.45rem 0;color:var(--accent)}
+.export-menu .panel small{display:block;margin-top:.6rem;letter-spacing:normal}
