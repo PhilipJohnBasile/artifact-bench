@@ -4,8 +4,12 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import hashlib
+import json
+from uuid import uuid4
 
 MAX_CONTENT = 1_000_000
+MAX_REMOTE_DAILY = 200
 KINDS = {"html", "markdown", "text"}
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
@@ -13,6 +17,9 @@ class Invalid(ValueError):
     pass
 
 class Missing(LookupError):
+    pass
+
+class QuotaReached(RuntimeError):
     pass
 
 def now():
@@ -41,6 +48,11 @@ class Shelf:
                     kind TEXT NOT NULL, content TEXT NOT NULL, created TEXT NOT NULL,
                     PRIMARY KEY (slug, number)
                 );
+                CREATE TABLE IF NOT EXISTS remote_receipts (
+                    request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL,
+                    slug TEXT NOT NULL REFERENCES artifacts(slug), title TEXT NOT NULL, created TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS remote_receipts_created ON remote_receipts(created);
                 CREATE TABLE IF NOT EXISTS notes (
                     id INTEGER PRIMARY KEY, slug TEXT NOT NULL, version INTEGER NOT NULL,
                     anchor TEXT NOT NULL, body TEXT NOT NULL, created TEXT NOT NULL,
@@ -60,12 +72,17 @@ class Shelf:
         finally:
             db.close()
 
-    def publish(self, title, kind, content, slug=None):
+    @staticmethod
+    def validate_artifact(title, kind, content):
         title = clean(title, "Title", 120)
-        if kind not in KINDS:
+        if not isinstance(kind, str) or kind not in KINDS:
             raise Invalid("Choose HTML, Markdown, or text.")
         if not isinstance(content, str) or not content.strip() or len(content.encode("utf-8")) > MAX_CONTENT:
             raise Invalid("Content must be nonempty and at most 1 MB as UTF-8.")
+        return title
+
+    def publish(self, title, kind, content, slug=None):
+        title = self.validate_artifact(title, kind, content)
         if slug is None:
             slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60].rstrip("-")
         if not isinstance(slug, str) or len(slug) > 60 or not SLUG.fullmatch(slug):
@@ -78,6 +95,33 @@ class Shelf:
                        active=excluded.active, updated=excluded.updated""", (slug, title, n, now()))
             db.execute("INSERT INTO versions VALUES (?, ?, ?, ?, ?)", (slug, n, kind, content, now()))
         return {"slug": slug, "title": title, "version": n}
+
+    def publish_remote(self, title, kind, content, request_id):
+        """Create only. Remote clients cannot choose or replace an artifact ID."""
+        title = self.validate_artifact(title, kind, content)
+        if not isinstance(request_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{8,120}", request_id):
+            raise Invalid("Use a unique request_id of 8 to 120 letters, numbers, hyphens, or underscores.")
+        encoded = json.dumps([title, kind, content], ensure_ascii=False).encode("utf-8")
+        fingerprint = hashlib.sha256(encoded).hexdigest()
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            r = db.execute("SELECT * FROM remote_receipts WHERE request_id=?", (request_id,)).fetchone()
+            if r:
+                if r["fingerprint"] != fingerprint:
+                    raise Invalid("This request_id was already used with different content.")
+                return {"slug": r["slug"], "title": r["title"], "version": 1, "replayed": True}
+            stem = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:35].rstrip("-") or "artifact"
+            stamp = now()
+            utc_day = stamp[:10]
+            existing = db.execute("SELECT COUNT(*) FROM remote_receipts WHERE created>=?",
+                                  (utc_day + "T00:00:00",)).fetchone()[0]
+            if existing >= MAX_REMOTE_DAILY:
+                raise QuotaReached("The gateway reached its daily artifact limit. Retry after midnight UTC.")
+            slug = f"{stem}-{uuid4().hex[:16]}"
+            db.execute("INSERT INTO artifacts VALUES (?, ?, ?, ?)", (slug, title, 1, stamp))
+            db.execute("INSERT INTO versions VALUES (?, ?, ?, ?, ?)", (slug, 1, kind, content, stamp))
+            db.execute("INSERT INTO remote_receipts VALUES (?, ?, ?, ?, ?)", (request_id, fingerprint, slug, title, stamp))
+        return {"slug": slug, "title": title, "version": 1, "replayed": False}
 
     def list(self):
         with self.db() as db:

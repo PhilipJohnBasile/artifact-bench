@@ -1,0 +1,34 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Artifact Bench local publishing API",
+    "version": "1.0.0",
+    "description": "Loopback only. Intended for authorized, local tool runners. Browser origins are not accepted."
+  },
+  "security": [{"bearerToken": []}],
+  "components": {
+    "securitySchemes": {"bearerToken": {"type":"http","scheme":"bearer"}},
+    "schemas": {
+      "Publish": {"type":"object","additionalProperties":false,"required":["title","kind","content"],"properties":{
+        "title":{"type":"string","minLength":1,"maxLength":120},
+        "kind":{"type":"string","enum":["html","markdown","text"]},
+        "content":{"type":"string","description":"UTF-8 source, at most 1 MB"},
+        "slug":{"type":"string","pattern":"^[a-z0-9]+(?:-[a-z0-9]+)*$","maxLength":60,"description":"Reuse a slug to add a version."}
+      }},
+      "Published":{"type":"object","required":["slug","title","version","url"],"properties":{
+        "slug":{"type":"string"},"title":{"type":"string"},"version":{"type":"integer"},"url":{"type":"string","format":"uri"}
+      }}
+    }
+  },
+  "paths": {
+    "/api/v1/artifacts": {
+      "get":{"operationId":"listArtifacts","responses":{"200":{"description":"Artifact list"},"401":{"description":"Token required"}}},
+      "post":{"operationId":"publishArtifact","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Publish"}}}},
+        "responses":{"201":{"description":"Published","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Published"}}}},"400":{"description":"Invalid source"},"401":{"description":"Token required"}}}
+    },
+    "/api/v1/artifacts/{slug}": {
+      "get":{"operationId":"readArtifact","parameters":[{"name":"slug","in":"path","required":true,"schema":{"type":"string"}}],
+        "responses":{"200":{"description":"Active version, source, and history"},"404":{"description":"Not found"}}}
+    }
+  }
+}
