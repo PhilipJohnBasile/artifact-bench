@@ -30,10 +30,13 @@ Publishing to the same slug creates the next version. If you omit the slug, it i
 
 ## Create artifacts from any AI app
 
+See the [app and engine compatibility guide](docs/compatibility.md) for direct generation, client configs, protocol coverage, and limitations.
+
 | If the app can… | Use this path |
 | --- | --- |
 | Run local MCP servers | Connect Artifact Bench using the stdio configuration below. |
-| Run terminal tools | Have it save a file and run `artifact-bench publish ./artifact.html --title "My artifact"`. |
+| Run terminal tools | Have it save a file and run `artifact-bench publish ./artifact.html --title "My artifact"` or pipe source to `publish -`. |
+| Serve a model API | Use `artifact-bench generate` with OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini, or native Ollama. |
 | Make HTTP requests from the same computer | Use the authenticated local REST API and its OpenAPI document. |
 | Call a remote MCP or HTTP tool with a Bearer token | Use the separate, [self-hosted publish-only gateway](docs/gateway.md) behind your own HTTPS proxy. |
 | Only show chat or downloadable files | In Artifact Bench, choose **New artifact**. Copy the built-in prompt into the app, then import its file or paste its source. Select **Remove outer code fence** if needed, then publish. |
