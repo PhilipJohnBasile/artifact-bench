@@ -92,9 +92,10 @@ def editor(item=None, *, draft=None, error=None, sample=False, revise_slug=None,
       pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="project-dashboard"></label>
       <p class="hint">Leave blank to use your title.</p></details>"""
     preview = ""
+    quick_save = '<div class="controls"><button class="accent" form="artifact-editor">Save artifact</button></div>' if quick else ""
     if quick:
         if kind == "html":
-            view = """<p class="hint">HTML is paused. Only run code from a source you trust.</p>
+            view = """<p class="hint" id="draft-trust">Only run code from a source you trust. Nothing is saved automatically.</p>
               <button id="run-draft" form="artifact-editor" formnovalidate
                 formaction="/draft-preview" formtarget="draft-preview">Run draft preview</button>
               <iframe id="draft-frame" hidden name="draft-preview" title="Unsaved HTML preview"
@@ -106,7 +107,7 @@ def editor(item=None, *, draft=None, error=None, sample=False, revise_slug=None,
         preview = f'<section class="panel preview draft-preview"><div class="panel-head"><h2>Unsaved preview</h2><small>{h(KINDS[kind])}</small></div>{view}</section>'
     return page(heading, f"""<p class="eyebrow"><a href="/">LIBRARY</a> / PUBLISH</p><h1>{heading}</h1>
       <p>Bring a file from any AI app, or paste the source. It stays in this workspace.</p>{notice}
-      {preview}
+      {quick_save}{preview}
       <form id="artifact-editor" class="panel editor" action="{h(action)}" method="post">{issue}
       {'<input type="hidden" name="quick" value="1">' if quick else ''}
       <section class="import-tools" aria-label="Import from any AI app"{" hidden" if quick else ""}>
@@ -119,7 +120,7 @@ def editor(item=None, *, draft=None, error=None, sample=False, revise_slug=None,
       <div class="form-fields"><label>Title<input name="title" value="{h(title)}" required maxlength="120"></label>
       <div><label for="artifact-kind">Format</label><select id="artifact-kind" name="kind">{options}</select></div></div>
       {id_field}<label>Source<textarea name="content" required rows="14" spellcheck="false" placeholder="Paste your source here.">\n{h(source)}</textarea></label>
-      <div class="controls"><button class="accent">{button}</button><button id="unwrap-source" type="button"{" hidden" if quick else ""}>Remove outer code fence</button></div>
+      <div class="controls"{" hidden" if quick else ""}><button class="accent"{" hidden" if quick else ""}>{button}</button><button id="unwrap-source" type="button"{" hidden" if quick else ""}>Remove outer code fence</button></div>
       </form>""")
 
 def document(data, notes, run):

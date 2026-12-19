@@ -134,4 +134,5 @@ if (quickForm) {
 }
 document.querySelector("#run-draft")?.addEventListener("click", () => {
   document.querySelector("#draft-frame").hidden = false;
+  document.querySelector("#run-draft").textContent = "Run preview again";
 });
