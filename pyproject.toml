@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "artifact-bench"
+version = "0.1.0"
+description = "A local-first workbench for AI artifacts and human review"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = []
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.12,<2"]
+
+[project.scripts]
+artifact-bench = "artifact_bench.cli:main"
+artifact-bench-mcp = "artifact_bench.agent:main"
+
+[tool.setuptools.package-data]
+artifact_bench = ["assets/*"]
