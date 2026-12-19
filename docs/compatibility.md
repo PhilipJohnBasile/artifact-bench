@@ -70,7 +70,23 @@ First install `python -m pip install -e '.[mcp]'`. Substitute the real environme
 }
 ```
 
-**[OpenCode](https://opencode.ai/docs/mcp-servers/)** in its OpenCode config:
+**[OpenCode v2](https://opencode.ai/docs/mcp-servers/#local)** in its OpenCode config:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "artifact-bench": {
+        "type": "local",
+        "command": ["/absolute/path/.venv/bin/artifact-bench-mcp"],
+        "environment": { "ARTIFACT_BENCH_DB": "/absolute/path/bench.sqlite3" }
+      }
+    }
+  }
+}
+```
+
+**[OpenCode v1](https://opencode.ai/v1/docs/mcp-servers/#local)** uses the older configuration shape:
 
 ```json
 {

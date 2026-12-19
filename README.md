@@ -6,7 +6,7 @@ Inspired by [Dropshelf](https://github.com/dropshelf/dropshelf) and the idea of 
 
 ## Run locally
 
-Requires Python 3.11 or newer. From the repository root:
+Requires Python 3.11 or newer. From the repository root (the included sample is also available inside the browser):
 
 ```sh
 python -m venv .venv
@@ -18,7 +18,7 @@ artifact-bench serve
 
 On Windows PowerShell use `py -3 -m venv .venv` and activate with ` .\.venv\Scripts\Activate.ps1`, or run the installed commands directly from `.venv\Scripts`.
 
-Open **http://127.0.0.1:8765**. On the example, select **Run preview** and tick a milestone. Use **New artifact** to paste source, **Revise source** to publish a new version, and **Make active** on an older version to restore it. Review notes belong to a version and can be resolved or reopened. Markdown is shown as source in this release. Content can be downloaded without opening it as an active page.
+Open **http://127.0.0.1:8765**. On the example, select **Run preview** and tick a milestone. Use **Try the sample** for a no-terminal walkthrough, or **New artifact** to drop a file or paste source, **Revise source** to publish a new version, and **Make active** on an older version to restore it. Review notes belong to a version and can be resolved or reopened. Markdown is rendered in the preview, with embedded HTML and image loading disabled. The gallery also has title search, format filters, and pagination. Content can be downloaded without opening it as an active page.
 
 ```sh
 artifact-bench publish examples/launch-readiness.html --title "Launch readiness" --slug launch-readiness

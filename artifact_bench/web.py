@@ -5,7 +5,8 @@ import hmac
 import json
 import os
 import re
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
+from markdown_it import MarkdownIt
 from .store import Invalid, Missing, MAX_CONTENT
 
 BASE_CSP = "default-src 'none'; style-src 'self'; script-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
@@ -14,6 +15,9 @@ PREVIEW_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-in
                "worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
 KINDS = {"html": "Interactive HTML", "markdown": "Markdown", "text": "Plain text"}
 EXT = {"html": "html", "markdown": "md", "text": "txt"}
+MARKDOWN = MarkdownIt("js-default", {"html":False, "linkify":False}).disable("image")
+def sample_source():
+    return files("artifact_bench").joinpath("assets", "sample.html").read_text(encoding="utf-8")
 
 def h(value):
     return escape(str(value), quote=True)
@@ -26,42 +30,69 @@ def page(title, body):
     <a href="/new" class="button accent">New artifact</a></header><main>{body}</main>
     <footer>ARTIFACT BENCH <span>Local workspace · SQLite</span></footer></body></html>"""
 
-def gallery(items):
+def gallery(result):
+    items, total = result["items"], result["total"]
+    query, kind, current, pages = (result[k] for k in ("query","kind","page","pages"))
     cards = "".join(f"""<a class="card" href="/a/{r['slug']}"><small>{h(KINDS[r['kind']])}</small>
-       <h2>{h(r['title'])}</h2><span class="slug">/{r['slug']}</span>
+       <h2>{h(r['title'])}</h2><span class="slug">{r['slug']}</span>
        <div class="meta"><span>Version {r['active']}</span><span>{r['open_notes']} open notes</span></div></a>""" for r in items)
-    if not cards:
-        cards = '<section class="empty"><h2>Your bench is empty</h2><p>Paste a page or use the CLI to publish the included interactive example.</p><a class="button accent" href="/new">Create an artifact</a></section>'
-    return page("Library", f"""<section class="hero"><p class="eyebrow">LOCAL WORKSPACE / LIBRARY</p>
-        <h1>A place for what your agents make.</h1><p>Preview interactive work, review changes, and keep every version close.</p>
-        </section><div class="section-title"><h2>Your artifacts</h2><span>{len(items)} on the bench</span></div>
-        <section class="grid">{cards}</section>""")
+    if not cards and (query or kind):
+        cards = '<section class="empty"><h2>No matching artifacts</h2><p>Try another title or format.</p><a class="button" href="/">Clear filters</a></section>'
+    elif not cards:
+        cards = """<section class="empty first-run"><h2>Start with a sample or bring your own</h2>
+        <p>The sample opens a ready-to-publish draft. Nothing is added until you choose Save artifact.</p>
+        <div class="controls"><a class="button accent" href="/new?sample=1">Try the sample</a>
+        <a class="button" href="/new">Import or paste</a></div></section>"""
+    options = "".join(f'<option value="{k}"{" selected" if k == kind else ""}>{label}</option>' for k,label in KINDS.items())
+    filters = "" if not (total or query or kind) else f"""<form class="filters" role="search" method="get" action="/">
+    <label>Search artifacts<input name="q" type="search" maxlength="120" value="{h(query)}" placeholder="Search by title or ID"></label>
+    <div><label for="gallery-format">Format</label><select id="gallery-format" name="kind"><option value="">All formats</option>{options}</select></div>
+    <button>Search</button></form>"""
+    def link(label, number):
+        target=h("/?" + urlencode({"q":query,"kind":kind,"page":number}))
+        return f'<a class="button" href="{target}">{label}</a>'
+    pagination = "" if pages <= 1 else ('<nav class="controls pager" aria-label="Artifact pages">' +
+        (link("Previous",current-1) if current > 1 else "") + f'<span>Page {current} of {pages}</span>' +
+        (link("Next",current+1) if current < pages else "") + "</nav>")
+    count = "1 artifact" if total == 1 else f"{total} artifacts"
+    return page("Library", f"""<section class="hero"><p class="eyebrow">PRIVATE WORKSPACE</p>
+        <h1>A place for what your agents make.</h1><p>Bring in AI-generated pages and documents, try them out, and keep their versions and notes together.</p>
+        </section><div class="section-title"><h2>Your artifacts</h2><span>{count}</span></div>{filters}
+        <section class="grid">{cards}</section>{pagination}""")
 
-def editor(item=None):
-    is_new = item is None
-    title = "" if is_new else item["title"]
-    slug = "" if is_new else item["slug"]
-    kind = "html" if is_new else item["version"]["kind"]
-    source = "" if is_new else item["version"]["content"]
-    slug_attrs = '' if is_new else ' readonly'
-    options = "".join(f'<option value="{k}"{" selected" if k == kind else ""}>{label}</option>' for k, label in KINDS.items())
-    heading = "New artifact" if is_new else "Publish a revision"
-    return page(heading, f"""<p class="eyebrow">WORKBENCH / PUBLISH</p><h1>{heading}</h1>
-      <form class="panel editor" action="/publish" method="post">
-      <label>Title<input name="title" value="{h(title)}" required maxlength="120"></label>
-      <label>Artifact ID <small>(optional for a new artifact)</small><input name="slug" value="{h(slug)}" maxlength="60"{slug_attrs}
+def editor(item=None, *, draft=None, error=None, sample=False, revise_slug=None):
+    revise_slug = revise_slug or (item["slug"] if item else None)
+    title = item["title"] if item else "Launch readiness" if sample else ""
+    slug = item["slug"] if item else ""
+    kind = item["version"]["kind"] if item else "html"
+    source = item["version"]["content"] if item else sample_source() if sample else ""
+    if draft is not None:
+        title, slug, kind, source = (draft[k] for k in ("title","slug","kind","content"))
+    options = "".join(f'<option value="{k}"{" selected" if k == kind else ""}>{label}</option>' for k,label in KINDS.items())
+    heading = "Publish a revision" if revise_slug else "New artifact"
+    button = "Publish version" if revise_slug else "Save artifact"
+    action = "/revise/" + revise_slug if revise_slug else "/publish"
+    issue = f'<div class="form-error" role="alert"><strong>Couldn’t save yet.</strong> {h(error)}</div>' if error else ""
+    notice = '<p class="hint">Sample loaded. Edit it or save it as-is, then use Run preview to try it.</p>' if sample else ""
+    id_field = "" if revise_slug else f"""<details{' open' if error else ''}><summary>Choose an artifact ID (optional)</summary>
+      <label>Artifact ID<input name="slug" value="{h(slug)}" maxlength="60"
       pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="project-dashboard"></label>
-      <label for="artifact-kind">Format</label><select id="artifact-kind" name="kind">{options}</select>
+      <p class="hint">Leave blank to use your title.</p></details>"""
+    return page(heading, f"""<p class="eyebrow"><a href="/">LIBRARY</a> / PUBLISH</p><h1>{heading}</h1>
+      <p>Bring a file from any AI app, or paste the source. It stays in this workspace.</p>{notice}
+      <form class="panel editor" action="{h(action)}" method="post">{issue}
       <section class="import-tools" aria-label="Import from any AI app">
-      <label>Import a file<input id="artifact-file" type="file" accept=".html,.htm,.md,.markdown,.txt"></label>
+      <div id="import-drop" class="drop-zone"><strong>Drop a file here</strong><p>HTML, Markdown, or plain text up to 1 MB.</p>
+      <label>Import a file<input id="artifact-file" type="file" accept=".html,.htm,.md,.markdown,.txt"></label></div>
       <details><summary>Prompt for any AI app</summary><p>Copy this into your AI app, then import its file or paste the source below.</p>
       <textarea id="artifact-prompt" rows="4" readonly aria-label="Universal artifact prompt">Create the artifact I describe as a single self-contained HTML file. Include any CSS and JavaScript inline. Use no external scripts, network requests, API keys, or fonts. Return the file or just its HTML source. My artifact: [describe what you want]</textarea>
       <button id="copy-prompt" type="button">Copy prompt</button></details>
-      <button id="unwrap-source" type="button">Remove outer code fence</button>
-      <p id="import-status" role="status" aria-live="polite"></p>
-      </section>
-      <label>Source<textarea name="content" required rows="16" spellcheck="false" placeholder="Paste self-contained HTML, Markdown, or text.">{h(source)}</textarea></label>
-      <button class="accent">Publish version</button></form>""")
+      <p id="import-status" role="status" aria-live="polite"></p></section>
+      <div class="form-fields"><label>Title<input name="title" value="{h(title)}" required maxlength="120"></label>
+      <div><label for="artifact-kind">Format</label><select id="artifact-kind" name="kind">{options}</select></div></div>
+      {id_field}<label>Source<textarea name="content" required rows="14" spellcheck="false" placeholder="Paste your source here.">{h(source)}</textarea></label>
+      <div class="controls"><button class="accent">{button}</button><button id="unwrap-source" type="button">Remove outer code fence</button></div>
+      </form>""")
 
 def document(data, notes, run):
     slug, v = data["slug"], data["version"]
@@ -76,6 +107,8 @@ def document(data, notes, run):
     elif v["kind"] == "html":
         view = f"""<div class="empty"><h2>Interactive preview is paused</h2><p>Run this page only if you trust its source. The preview is isolated from the workbench.</p>
                     <a class="button accent" href="{back}?run=1">Run preview</a></div>"""
+    elif v["kind"] == "markdown":
+        view = f'<article class="markdown">{MARKDOWN.render(v["content"])}</article>'
     else:
         view = f'<pre class="source">{h(v["content"])}</pre>'
     restore = "" if current else f'<form action="/activate/{slug}/{n}" method="post"><button name="confirm" value="activate">Make active</button></form>'
@@ -87,7 +120,7 @@ def document(data, notes, run):
       <h1>{h(data['title'])}</h1><div class="controls"><a class="button" href="/edit/{slug}/{n}">Revise source</a>
       <a class="button" href="/download/{slug}/{n}">Download</a>{restore}</div>
       <div class="workspace"><section class="panel preview"><div class="panel-head"><h2>Preview</h2>
-      <small>{h(KINDS[v['kind']])}{' · source view' if v['kind'] == 'markdown' else ''}</small></div>{view}</section>
+      <small>{h(KINDS[v['kind']])}</small></div>{view}</section>
       <aside><section class="panel history"><h2>Versions</h2><nav aria-label="Versions">{versions}</nav></section>
       <section class="panel feedback"><h2>Review notes</h2>{review}
       <form action="/note/{slug}/{n}" method="post"><label>Section or element<input name="anchor" required maxlength="160"
@@ -213,10 +246,14 @@ class BenchHandler(BaseHTTPRequestHandler):
             if path == "/import.js":
                 return self.send(files("artifact_bench").joinpath("assets", "import.js").read_text(encoding="utf-8"),
                                  kind="text/javascript; charset=utf-8")
-            if path == "/":
-                return self.send(gallery(shelf.list()))
-            if path == "/new":
-                return self.send(editor())
+            if path in {"/","/new"}:
+                fields = parse_qs(url.query, max_num_fields=12)
+                if path == "/new":
+                    return self.send(editor(sample=fields.get("sample") == ["1"]))
+                raw_page = fields.get("page", ["1"])[0]
+                current = int(raw_page) if re.fullmatch(r"[0-9]{1,6}", raw_page) else 1
+                return self.send(gallery(shelf.browse(query=fields.get("q",[""])[0],
+                                                      kind=fields.get("kind",[""])[0], page=current)))
             m = re.fullmatch(r"/(a|edit|preview|download)/([a-z0-9-]{1,60})(?:/([0-9]{1,9}))?", path)
             if not m:
                 raise Missing("Page not found.")
@@ -248,8 +285,17 @@ class BenchHandler(BaseHTTPRequestHandler):
             def get(name):
                 return fields.get(name, [""])[0]
             shelf = self.server.shelf
-            if self.path == "/publish":
-                rec = shelf.publish(get("title"), get("kind"), get("content"), get("slug") or None)
+            revision = re.fullmatch(r"/revise/([a-z0-9-]{1,60})", self.path)
+            if self.path == "/publish" or revision:
+                draft = {k:get(k) for k in ("title","kind","content","slug")}
+                slug = revision[1] if revision else draft["slug"] or None
+                if revision:
+                    shelf.get(slug)
+                try:
+                    rec = shelf.publish(draft["title"], draft["kind"], draft["content"], slug,
+                                        new_only=revision is None)
+                except (Invalid, UnicodeError) as exc:
+                    return self.send(editor(draft=draft, error=str(exc), revise_slug=slug if revision else None), 400)
                 return self.redirect(f"/a/{rec['slug']}/{rec['version']}")
             m = re.fullmatch(r"/(note|activate|resolve)/([a-z0-9-]{1,60})/([0-9]{1,9})(?:/([0-9]{1,9}))?", self.path)
             if not m:

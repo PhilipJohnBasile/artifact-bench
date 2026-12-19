@@ -59,6 +59,9 @@ class Shelf:
                     resolved INTEGER NOT NULL DEFAULT 0,
                     FOREIGN KEY (slug, version) REFERENCES versions(slug, number)
                 );
+                -- Gallery counts only unresolved notes and filters by artifact.
+                CREATE INDEX IF NOT EXISTS notes_open_by_artifact
+                    ON notes(slug) WHERE resolved=0;
             """)
 
     @contextmanager
@@ -81,7 +84,7 @@ class Shelf:
             raise Invalid("Content must be nonempty and at most 1 MB as UTF-8.")
         return title
 
-    def publish(self, title, kind, content, slug=None):
+    def publish(self, title, kind, content, slug=None, *, new_only=False):
         title = self.validate_artifact(title, kind, content)
         if slug is None:
             slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60].rstrip("-")
@@ -90,6 +93,8 @@ class Shelf:
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             n = db.execute("SELECT COALESCE(MAX(number), 0) + 1 FROM versions WHERE slug=?", (slug,)).fetchone()[0]
+            if new_only and n > 1:
+                raise Invalid("That artifact ID is already in use. Choose a different ID, or open the existing artifact and select Revise source.")
             db.execute("""INSERT INTO artifacts VALUES (?, ?, ?, ?)
                        ON CONFLICT(slug) DO UPDATE SET title=excluded.title,
                        active=excluded.active, updated=excluded.updated""", (slug, title, n, now()))
@@ -132,6 +137,32 @@ class Shelf:
                 ORDER BY a.updated DESC, a.slug
             """)]
 
+    def browse(self, query="", kind="", page=1, size=24):
+        """Bounded gallery view without changing the existing CLI/MCP list contract."""
+        query = query.strip()[:120]
+        kind = kind if kind in KINDS else ""
+        page = max(1, page)
+        clauses, args = [], []
+        if query:
+            clauses.append("(instr(lower(a.title), lower(?)) > 0 OR instr(a.slug, lower(?)) > 0)")
+            args.extend([query, query])
+        if kind:
+            clauses.append("v.kind=?")
+            args.append(kind)
+        source = "FROM artifacts a JOIN versions v ON v.slug=a.slug AND v.number=a.active"
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        with self.db() as db:
+            db.execute("BEGIN")
+            total = db.execute(f"SELECT COUNT(*) {source}{where}", args).fetchone()[0]
+            pages = max(1, (total + size - 1) // size)
+            page = min(page, pages)
+            records = [dict(r) for r in db.execute(f"""
+                SELECT a.*, v.kind,
+                  (SELECT COUNT(*) FROM notes n WHERE n.slug=a.slug AND n.resolved=0) AS open_notes
+                {source}{where} ORDER BY a.updated DESC, a.slug LIMIT ? OFFSET ?
+                """, [*args, size, (page-1)*size])]
+        return {"items":records, "total":total, "query":query, "kind":kind, "page":page, "pages":pages}
+
     def get(self, slug, version=None):
         with self.db() as db:
             a = db.execute("SELECT * FROM artifacts WHERE slug=?", (slug,)).fetchone()
@@ -152,11 +183,17 @@ class Shelf:
             db.execute("UPDATE artifacts SET active=?, updated=? WHERE slug=?", (version, now(), slug))
 
     def notes(self, slug, version=None):
-        self.get(slug, version)
         with self.db() as db:
-            return [dict(r) for r in db.execute(
-                "SELECT * FROM notes WHERE slug=? AND (? IS NULL OR version=?) ORDER BY id",
-                (slug, version, version))]
+            exists = db.execute("SELECT 1 FROM artifacts WHERE slug=?", (slug,)).fetchone()
+            if not exists:
+                raise Missing("Artifact not found.")
+            if version is None:
+                rows = db.execute("SELECT * FROM notes WHERE slug=? ORDER BY id", (slug,))
+            else:
+                if not db.execute("SELECT 1 FROM versions WHERE slug=? AND number=?", (slug, version)).fetchone():
+                    raise Missing("Version not found.")
+                rows = db.execute("SELECT * FROM notes WHERE slug=? AND version=? ORDER BY id", (slug, version))
+            return [dict(r) for r in rows]
 
     def note(self, slug, version, anchor, body):
         body = clean(body, "Feedback", 4000)

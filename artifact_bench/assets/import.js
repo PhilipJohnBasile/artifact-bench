@@ -5,9 +5,8 @@ if (picker) {
   const source = form.elements.content;
   const status = document.querySelector("#import-status");
   let generation = 0;
-  picker.addEventListener("change", async () => {
+  async function importFile(file) {
     const current = ++generation;
-    const file = picker.files[0];
     if (!file) return;
     if (file.size > 1000000) { status.textContent = "Choose a file under 1 MB."; return; }
     const suffix = file.name.split(".").pop().toLowerCase();
@@ -27,6 +26,26 @@ if (picker) {
     } catch {
       status.textContent = "Could not read the file as UTF-8.";
     }
+  }
+  picker.addEventListener("change", () => importFile(picker.files[0]));
+  const zone = document.querySelector("#import-drop");
+  zone.addEventListener("dragover", event => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    zone.classList.add("over");
+  });
+  zone.addEventListener("dragleave", event => {
+    if (!zone.contains(event.relatedTarget)) zone.classList.remove("over");
+  });
+  zone.addEventListener("drop", event => {
+    event.preventDefault();
+    zone.classList.remove("over");
+    if (event.dataTransfer.files.length !== 1) {
+      status.textContent = "Drop one file at a time.";
+      return;
+    }
+    importFile(event.dataTransfer.files[0]);
   });
   document.querySelector("#unwrap-source").addEventListener("click", () => {
     const fenced = source.value.trim().match(/^(`{3,}|~{3,})(html|htm|md|markdown|text|txt)?[ \t]*\r?\n([\s\S]*?)\r?\n\1$/i);

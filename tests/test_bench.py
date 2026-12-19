@@ -32,6 +32,25 @@ class StoreTest(unittest.TestCase):
             results = list(workers.map(lambda i: self.shelf.publish("Concurrent", "text", str(i)), range(8)))
         self.assertEqual({r["version"] for r in results}, set(range(1, 9)))
 
+    def test_migrate_existing_notes_and_track_state_changes(self):
+        self.shelf.publish("First", "text", "first")
+        self.shelf.publish("Second", "text", "second")
+        first = self.shelf.note("first", 1, "intro", "first note")
+        self.shelf.note("second", 1, "body", "second note")
+        self.shelf.resolve("first", first)
+        # Recreate the database state of an installation with the old schema.
+        with self.shelf.db() as db:
+            db.execute("DROP INDEX notes_open_by_artifact")
+        updated = Shelf(self.shelf.path)
+        self.assertEqual({r["slug"]: r["open_notes"] for r in updated.list()}, {"first": 0, "second": 1})
+        self.assertEqual(updated.notes("first", 1)[0]["body"], "first note")
+        with updated.db() as db:
+            plan = db.execute("EXPLAIN QUERY PLAN SELECT COUNT(*) FROM notes WHERE slug=? AND resolved=0",
+                              ("first",)).fetchall()
+            self.assertTrue(any("notes_open_by_artifact" in row[-1] for row in plan))
+        updated.resolve("first", first, resolved=False)
+        self.assertEqual({r["slug"]: r["open_notes"] for r in updated.list()}, {"first": 1, "second": 1})
+
     def test_validation(self):
         with self.assertRaises(Invalid):
             self.shelf.publish("Rink notes", "text", "Hello", "invalid slug")
@@ -84,6 +103,39 @@ class WebTest(unittest.TestCase):
         self.assertIn("&lt;em&gt;Plain text", self.call("GET", path)[2])
         self.assertEqual(self.call("POST", "/resolve/rink/1/1", {"resolved": "1"}, origin)[0], 303)
         self.assertIn("Resolved", self.call("GET", path)[2])
+
+    def test_sample_search_and_pagination(self):
+        self.assertIn("Try the sample", self.call("GET", "/")[2])
+        self.assertIn("Launch readiness", self.call("GET", "/new?sample=1")[2])
+        self.assertEqual(self.s.shelf.list(), [])
+        for n in range(26):
+            self.s.shelf.publish(f"Artifact {n:02}", "markdown" if n % 2 else "text", "Hello")
+        result = self.call("GET", "/")[2]
+        self.assertEqual(result.count('class="card"'), 24)
+        self.assertIn("Page 1 of 2", result)
+        result = self.call("GET", "/?page=2")[2]
+        self.assertEqual(result.count('class="card"'), 2)
+        result = self.call("GET", "/?q=Artifact+01&kind=markdown")[2]
+        self.assertEqual(result.count('class="card"'), 1)
+        self.assertIn("Artifact 01", result)
+        self.assertIn("No matching artifacts", self.call("GET", "/?q=%25%5F")[2])
+
+    def test_markdown_and_collision_leave_existing_artifact_intact(self):
+        origin = {"Origin": self.s.origin}
+        fields = {"title":"Draft", "slug":"draft", "kind":"markdown", "content":"# Heading\n\n<b>Raw is text</b>"}
+        status, hdr, _ = self.call("POST", "/publish", fields, origin)
+        self.assertEqual(status, 303)
+        output = self.call("GET", hdr["location"])[2]
+        self.assertIn("<h1>Heading</h1>", output)
+        self.assertIn("&lt;b&gt;Raw is text&lt;/b&gt;", output)
+        fields["content"] = "# Preserve this draft"
+        status, _, output = self.call("POST", "/publish", fields, origin)
+        self.assertEqual(status, 400)
+        self.assertIn("already in use", output)
+        self.assertIn("# Preserve this draft", output)
+        self.assertEqual(self.s.shelf.get("draft")["active"], 1)
+        self.assertEqual(self.call("POST", "/revise/draft", fields, origin)[0], 303)
+        self.assertEqual(self.s.shelf.get("draft")["active"], 2)
 
     def test_request_boundaries(self):
         self.assertEqual(self.call("GET", "/", headers={"Host": "unexpected.example"})[0], 403)
